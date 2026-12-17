@@ -517,6 +517,44 @@
   ringField($('#ring'));
   globe($('#globe'));
 
+
+  /* ======================================================================
+     Thread: a line with loops and a dot that rides it. Used by the
+     process story and by the small dividers between sections.
+     ====================================================================== */
+  const NS = 'http://www.w3.org/2000/svg';
+  const loopAt = (cx, y, r) => ` L ${cx - r} ${y} C ${cx + r * 1.25} ${y} ${cx + r * 1.35} ${y - 2.1 * r} ${cx} ${y - 2.1 * r} C ${cx - r * 1.35} ${y - 2.1 * r} ${cx - r * 1.25} ${y} ${cx + r} ${y}`;
+  // parts: array of path fragments; returns d and the length at the end of each part
+  function threadShape(svg, parts) {
+    let probe = svg.querySelector('.t-probe');
+    if (!probe) { probe = document.createElementNS(NS, 'path'); probe.setAttribute('class', 't-probe'); probe.style.visibility = 'hidden'; svg.appendChild(probe); }
+    let d = '', stops = [];
+    for (const part of parts) { d += part; probe.setAttribute('d', d); stops.push(probe.getTotalLength ? probe.getTotalLength() : 0); }
+    return { d, stops, total: stops[stops.length - 1] };
+  }
+  function threadPaint(svg, shape, len) {
+    const base = $('.t-base', svg), ink = $('.t-ink', svg), dot = $('.t-dot', svg);
+    if (base.getAttribute('d') !== shape.d) { base.setAttribute('d', shape.d); ink.setAttribute('d', shape.d); ink.style.strokeDasharray = `${shape.total} ${shape.total + 10}`; }
+    ink.style.strokeDashoffset = shape.total - len;
+    if (ink.getPointAtLength) { const pt = ink.getPointAtLength(clamp(len, 0, shape.total)); dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y); }
+  }
+  const rules = $$('.thread-rule').map(el => {
+    const svg = $('svg', el), o = { svg, shape: null, p: reduce ? 1 : 0 };
+    o.build = () => {
+      const w = svg.clientWidth || el.clientWidth, h = svg.clientHeight || 90, y = h * 0.78, r = small() ? 13 : 18;
+      o.shape = threadShape(svg, [`M 0 ${y}`, loopAt(w * 0.42, y, r) + loopAt(w * 0.56, y, r), ` L ${w} ${y}`]);
+      threadPaint(svg, o.shape, o.shape.total * (0.04 + 0.92 * o.p));
+    };
+    return o;
+  });
+  const buildRules = () => rules.forEach(o => o.build());
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(buildRules);
+  addEventListener('resize', () => { clearTimeout(buildRules.t); buildRules.t = setTimeout(buildRules, 150); });
+
+  // stats bars in the last scene of the story
+  const barsBox = $('.p-bars');
+  if (barsBox) barsBox.innerHTML = Array.from({ length: 18 }, (_, i) => `<i style="height:${(14 + 84 * Math.pow(i / 17, 1.7) + (i % 3) * 2).toFixed(1)}%"></i>`).join('');
+
   /* ---------- text helpers ---------- */
   const typeOnce = (el, speed = 16) => {
     const text = el.dataset.full; let i = 0;
@@ -589,6 +627,99 @@
     $$('.f-card').forEach(c => spot(c, $('.in', c) || c, c.classList.contains('is-globe') ? 0 : 5));
     $$('.plan').forEach(p => spot(p, p, 6));
   }
+
+
+  /* ---------- thread dividers ink in as you pass them ---------- */
+  rules.forEach(o => ScrollTrigger.create({ trigger: o.svg, start: 'top 92%', end: 'bottom 35%', scrub: 0.6, onUpdate: s => { o.p = s.progress; o.shape && threadPaint(o.svg, o.shape, o.shape.total * (0.04 + 0.92 * o.p)); } }));
+
+  /* ---------- process story: pinned scenes tied together by the thread ---------- */
+  (function storyScenes() {
+    const sec = $('.story'); if (!sec) return;
+    const stage = $('.story-stage', sec), scenes = $$('.scene', sec), svg = $('.thread', sec);
+    const N = scenes.length;
+    sec.classList.add('live');
+    scenes.forEach(sc => {
+      const h = $('.scene-title', sc);
+      h.setAttribute('aria-label', h.textContent.replace(/\s+/g, ' ').trim());
+      h.innerHTML = h.innerHTML.split(/(<br>)/).map(part => part === '<br>' ? part : part.trim().split(/\s+/).map(w => `<span class="sw" aria-hidden="true">${w}</span>`).join(' ')).join('');
+    });
+    let shape = null, len = 0;
+    const layout = () => {
+      const W = stage.clientWidth, H = stage.clientHeight, mob = W <= 820;
+      let pw, ph, px, py;
+      if (mob) { pw = Math.min(W * 0.72, 300); ph = H * 0.62; px = (W - pw) / 2; py = H * 0.42; }
+      else { ph = H * 0.95; pw = Math.min(380, ph * 0.5); px = W * 0.66 - pw / 2; py = H * 0.13; }
+      Object.entries({ '--pw': pw, '--ph': ph, '--px': px, '--py': py }).forEach(([k, v]) => stage.style.setProperty(k, v + 'px'));
+      // the thread: start, three loops, then a rise that becomes the reach chart
+      const y = mob ? H * 0.9 : H * 0.8, r = mob ? 17 : 26;
+      const lx = mob ? [0.26, 0.48, 0.7] : [0.18, 0.31, 0.44];
+      const ex = px + pw - (mob ? 30 : 40), ey = py + (mob ? 180 : 200);
+      const rx = mob ? W * 0.8 : W * 0.53;
+      shape = threadShape(svg, [
+        `M -20 ${y} L ${W * (mob ? 0.08 : 0.06)} ${y}`,
+        loopAt(W * lx[0], y, r) + ` L ${W * lx[0] + r * 2.2} ${y}`,
+        loopAt(W * lx[1], y, r) + ` L ${W * lx[1] + r * 2.2} ${y}`,
+        loopAt(W * lx[2], y, r) + ` L ${rx} ${y} C ${rx + (ex - rx) * 0.45} ${y} ${rx + (ex - rx) * 0.4} ${ey} ${ex} ${ey}`,
+        ` C ${ex + 60} ${ey} ${W - 40} ${ey - 30} ${W + 40} ${ey - 40}`
+      ]);
+      threadPaint(svg, shape, len);
+    };
+    layout();
+    const ro = new ResizeObserver(() => { layout(); });
+    ro.observe(stage);
+
+    // starting state: only the first scene shows
+    const parts = scenes.map(sc => ({ words: $$('.sw', sc), pane: $('.pane', sc), float: $('.float', sc), bg: sc.dataset.bg }));
+    stage.style.background = parts[0].bg;
+    parts.forEach((p, i) => { if (i) { gsap.set(p.words, { autoAlpha: 0, y: 40 }); gsap.set(p.pane, { autoAlpha: 0, y: 50 }); gsap.set(p.float, { autoAlpha: 0, y: 30, scale: 0.92 }); } });
+    const bars = $$('.p-bars i', sec), big = $('.p-big', sec), render = $('.float-render b i', sec);
+    gsap.set(bars, { scaleY: 0 });
+
+    const dot = { l: 1 };
+    const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
+    tl.addLabel('s0', 0);
+    for (let i = 1; i < N; i++) {
+      const a = parts[i - 1], b = parts[i];
+      tl.fromTo(dot, { l: i }, { l: i + 1, duration: 1, ease: 'power1.inOut', immediateRender: false }, i - 1)
+        .to(stage, { backgroundColor: b.bg, duration: 0.5, ease: 'none' }, i - 0.75)
+        .to(a.words, { autoAlpha: 0, y: -28, filter: 'blur(6px)', stagger: 0.03, duration: 0.28, ease: 'power2.in' }, i - 0.9)
+        .to(a.float, { autoAlpha: 0, y: -16, scale: 0.96, duration: 0.25, ease: 'power2.in' }, i - 0.9)
+        .to(a.pane, { autoAlpha: 0, y: -30, duration: 0.28, ease: 'power2.in' }, i - 0.85)
+        .fromTo(b.words, { autoAlpha: 0, y: 40, filter: 'blur(8px)' }, { autoAlpha: 1, y: 0, filter: 'blur(0px)', stagger: 0.05, duration: 0.42, immediateRender: false }, i - 0.58)
+        .fromTo(b.pane, { autoAlpha: 0, y: 50 }, { autoAlpha: 1, y: 0, duration: 0.42, immediateRender: false }, i - 0.56)
+        .fromTo(b.float, { autoAlpha: 0, y: 30, scale: 0.92 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.42, ease: 'back.out(1.7)', immediateRender: false }, i - 0.42)
+        .addLabel('s' + i, i);
+    }
+    if (render) tl.fromTo(render, { width: '18%' }, { width: '96%', duration: 0.5, ease: 'none', immediateRender: false }, 1.5);
+    if (bars.length) tl.to(bars, { scaleY: 1, stagger: 0.01, duration: 0.3, ease: 'power2.out' }, 2.5);
+    if (big) { const o = { v: 0 }; tl.to(o, { v: 41938, duration: 0.6, ease: 'power2.out', onUpdate: () => (big.textContent = fmt(o.v)) }, 2.4); }
+
+    // the dot follows the timeline: stop k is the end of thread part k
+    const placeDot = () => {
+      if (!shape) return;
+      const k = clamp(dot.l, 0, shape.stops.length - 1), i = Math.floor(k), f = k - i;
+      const from = i === 0 ? 0 : shape.stops[i - 1], to = shape.stops[Math.min(i, shape.stops.length - 1)];
+      len = i >= N ? shape.stops[N - 1] : lerp(from, to, f);
+      threadPaint(svg, shape, len);
+    };
+    tl.eventCallback('onUpdate', placeDot);
+
+    const vid = $('.pane-video video', sec);
+    let active = 0;
+    ScrollTrigger.create({
+      trigger: stage, pin: true, start: 'top top', end: () => '+=' + Math.round(innerHeight * (N - 1) * 0.95),
+      scrub: 0.7, animation: tl, anticipatePin: 1,
+      snap: { snapTo: 'labelsDirectional', duration: { min: 0.25, max: 0.7 }, delay: 0.08, ease: 'power2.inOut' },
+      onUpdate: s => {
+        const now = Math.min(N - 1, Math.round(tl.time()));
+        if (now !== active) {
+          active = now;
+          if (vid) { if (active === 2) { if (!vid.src) vid.src = vid.dataset.lazy; vid.play().catch(() => {}); } else vid.pause(); }
+        }
+      }
+    });
+    placeDot();
+  })();
 
   /* ---------- hero: the headline types itself in ---------- */
   const h1 = $('.hero h1');

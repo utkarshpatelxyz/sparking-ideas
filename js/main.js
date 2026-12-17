@@ -6,8 +6,10 @@
   const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const small = () => innerWidth <= 820;
   const DPR = () => Math.min(devicePixelRatio || 1, 2);
-  const PAL = ['#ffb547', '#6ab7ff', '#b39cff', '#7fe0c4', '#0d1321'];
+  const BRAND = ['#0d1321', '#3d8bff', '#1fc497', '#ff9f1c', '#8b6cff'];
   const fmt = n => Math.round(n).toLocaleString('en-US');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
 
   const REELS = [
     { k: 'a350', t: "Air India's first A350-1000 lands in Delhi", c: 'Aviation news', l: '0:43' },
@@ -20,6 +22,42 @@
     { k: 'contrails', t: 'What a contrail really is', c: 'Aviation', l: '1:01' },
     { k: 'tyres', t: 'Why aircraft tyres hold nitrogen', c: 'Aviation', l: '0:56' }
   ];
+
+  /* ---------- shared pointer + scroll speed ---------- */
+  const pointer = { x: -9999, y: -9999, t: 0 };
+  addEventListener('pointermove', e => { if (e.pointerType !== 'touch') { pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = performance.now(); } }, { passive: true });
+  document.addEventListener('mouseleave', () => { pointer.x = pointer.y = -9999; });
+  const scroll = { v: 0, y: scrollY, last: performance.now() };
+  if (!reduce) {
+    const trackScroll = now => {
+      const dt = Math.max(now - scroll.last, 1) / 1000;
+      scroll.v = lerp(scroll.v, (scrollY - scroll.y) / dt, 0.2); scroll.y = scrollY; scroll.last = now;
+      requestAnimationFrame(trackScroll);
+    };
+    requestAnimationFrame(trackScroll);
+  }
+
+  // Runs fn(dt, t) every frame while el is on screen. With reduced motion it draws one settled frame,
+  // unless `always` is set (globe and showreel still need to show their picture).
+  function visibleLoop(el, fn, always = false) {
+    let on = false, raf = 0, last = performance.now();
+    if (reduce && !always) {
+      new IntersectionObserver(([en], ob) => { if (en.isIntersecting) { for (let i = 0; i < 240; i++) fn(0.016, i * 0.016); ob.disconnect(); } }).observe(el);
+      return;
+    }
+    const loop = now => { raf = requestAnimationFrame(loop); const dt = Math.min((now - last) / 1000, 0.05); last = now; fn(dt, now / 1000); };
+    new IntersectionObserver(([en]) => {
+      if (en.isIntersecting && !on) { on = true; last = performance.now(); raf = requestAnimationFrame(loop); }
+      else if (!en.isIntersecting && on) { on = false; cancelAnimationFrame(raf); }
+    }, { rootMargin: '60px' }).observe(el);
+  }
+
+  const sizeCanvas = (canvas, ctx) => {
+    const r = canvas.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.round(r.width * DPR())); canvas.height = Math.max(1, Math.round(r.height * DPR()));
+    ctx.setTransform(DPR(), 0, 0, DPR(), 0, 0);
+    return [r.width, r.height];
+  };
 
   /* ---------- clock ---------- */
   const tick = () => { const s = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }).format(new Date()); $$('.clock').forEach(c => (c.textContent = s)); };
@@ -44,7 +82,37 @@
   };
   const order = ['plane', 'cube', 'rocket', 'mic', 'globe', 'code', 'sat', 'cc', 'atom', 'play', 'news', 'chart', 'spark', 'phone'];
   const one = order.map(k => `<span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${I[k]}</svg></span>`).join('');
-  $('#icons').innerHTML = one + one + one;
+  $('#icons').innerHTML = one + one;
+
+  // Icon chips ride a moving sine wave, swell like a dock under the cursor, and speed up when you scroll.
+  (function iconWave() {
+    const row = $('.icons'), chips = $$('.ic', row);
+    let off = 0, born = -1;
+    visibleLoop(row, (dt, t) => {
+      if (born < 0) born = t;
+      const W = row.clientWidth, gap = small() ? 70 : 88, total = chips.length * gap;
+      const A = small() ? 16 : 28, k = (Math.PI * 2) / Math.max(W, 700) * 1.2;
+      off += dt * (36 + Math.min(Math.abs(scroll.v) * 0.3, 700));
+      const r = row.getBoundingClientRect();
+      const over = fine && pointer.y > r.top - 30 && pointer.y < r.bottom + 30;
+      const age = t - born;
+      chips.forEach((c, i) => {
+        const x = ((i * gap - off) % total + total) % total - gap;
+        if (x > W + gap) { c.style.visibility = 'hidden'; return; }
+        c.style.visibility = '';
+        const ph = x * k + t * 0.55;
+        const y = Math.sin(ph) * A;
+        const tilt = Math.atan(Math.cos(ph) * A * k) * 57.3 * 0.6;
+        let s = 1, near = false;
+        if (over) { const dx = (r.left + x + 32) - pointer.x; const f = Math.exp(-(dx * dx) / (2 * 85 * 85)); s += f * 0.4; near = f > 0.55; }
+        c.classList.toggle('near', near);
+        const a = reduce ? 1 : clamp((age * 1.4 - (x / Math.max(W, 1)) * 0.8), 0, 1);
+        const pop = a < 1 ? 0.5 + 0.5 * (1 - Math.pow(1 - a, 3)) : 1;
+        c.style.opacity = a.toFixed(3);
+        c.style.transform = `translate3d(${x.toFixed(1)}px,${(y - (s - 1) * 24).toFixed(1)}px,0) rotate(${tilt.toFixed(1)}deg) scale(${(s * pop).toFixed(3)})`;
+      });
+    });
+  })();
 
   /* ---------- carousel ---------- */
   const car = $('#carousel');
@@ -73,10 +141,10 @@
   let lenis = null;
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-open]'); if (!b) return;
-    e.preventDefault();
+    e.preventDefault(); e.stopPropagation();
     mv.src = `media/${b.dataset.open}.mp4`; mv.poster = `media/${b.dataset.open}.jpg`;
     modal.showModal(); lenis && lenis.stop(); mv.play().catch(() => {});
-  });
+  }, true);
   $('.modal-close').onclick = () => modal.close();
   modal.addEventListener('click', e => { if (e.target === modal || e.target.classList.contains('modal-in')) modal.close(); });
   modal.addEventListener('close', () => { mv.pause(); mv.removeAttribute('src'); mv.load(); lenis && lenis.start(); });
@@ -93,74 +161,119 @@
     b.onclick = () => {
       const open = !qa.classList.contains('open');
       qa.classList.toggle('open', open); b.setAttribute('aria-expanded', open);
-      if (window.gsap && !reduce) gsap.to(a, { height: open ? 'auto' : 0, duration: 0.6, ease: 'expo.out' });
+      if (window.gsap && !reduce) gsap.to(a, { height: open ? 'auto' : 0, duration: 0.7, ease: 'expo.out' });
       else a.style.height = open ? 'auto' : '0';
     };
   });
 
+  /* ---------- nav: a pill that slides to the hovered link ---------- */
+  (function navPill() {
+    const links = $('.nav-links'); if (!links || !fine) return;
+    const hl = document.createElement('span'); hl.className = 'hl'; hl.setAttribute('aria-hidden', 'true');
+    links.prepend(hl); links.classList.add('has-hl');
+    $$('a:not(.btn)', links).forEach(a => a.addEventListener('mouseenter', () => {
+      hl.style.width = a.offsetWidth + 'px'; hl.style.height = a.offsetHeight + 'px';
+      hl.style.transform = `translate(${a.offsetLeft}px, ${a.offsetTop}px)`; hl.style.opacity = 1;
+    }));
+    links.addEventListener('mouseleave', () => (hl.style.opacity = 0));
+  })();
+
   /* ======================================================================
-     Particle systems (2D canvas)
+     Hero field: a quiet grid of dashes. Around the cursor they wake up,
+     swirl and lean away; a click sends out a ripple. With no mouse an
+     invisible guide drifts across the hero instead.
      ====================================================================== */
-  const pointer = { x: -9999, y: -9999 };
-  addEventListener('pointermove', e => { pointer.x = e.clientX; pointer.y = e.clientY; }, { passive: true });
-
-  function visibleLoop(el, fn) {
-    let on = false, raf = 0, last = performance.now();
-    if (reduce) { new IntersectionObserver(([en], ob) => { if (en.isIntersecting) { for (let i = 0; i < 200; i++) fn(0.016, i * 0.016); ob.disconnect(); } }).observe(el); return; }
-    const loop = now => { raf = requestAnimationFrame(loop); const dt = Math.min((now - last) / 1000, 0.05); last = now; fn(dt, now / 1000); };
-    new IntersectionObserver(([en]) => {
-      if (en.isIntersecting && !on) { on = true; last = performance.now(); raf = requestAnimationFrame(loop); }
-      else if (!en.isIntersecting && on) { on = false; cancelAnimationFrame(raf); }
-    }, { rootMargin: '80px' }).observe(el);
-  }
-
-  // Hero: floating "antigravity" dashes that drift up and dodge the cursor
   function heroField(canvas) {
     const ctx = canvas.getContext('2d');
-    let W, H, P = [], alpha = 0;
+    let W = 0, H = 0, D = [], intro = 0;
+    const ripples = [];
     const make = () => {
-      const r = canvas.getBoundingClientRect(); W = r.width; H = r.height;
-      canvas.width = W * DPR(); canvas.height = H * DPR(); ctx.setTransform(DPR(), 0, 0, DPR(), 0, 0);
-      const n = Math.min(420, Math.round(W * H / (small() ? 5200 : 6200)));
-      P = Array.from({ length: n }, () => ({
-        x: Math.random() * W, y: Math.random() * H, vx: 0, vy: 0,
-        s: 0.35 + Math.random() * 0.9, len: 2 + Math.random() * 5, a: Math.random() * Math.PI * 2,
-        c: PAL[Math.random() < 0.55 ? 4 : Math.floor(Math.random() * 4)], o: 0.25 + Math.random() * 0.6, ph: Math.random() * 10
-      }));
+      [W, H] = sizeCanvas(canvas, ctx);
+      const s = small() ? 30 : 26; D = [];
+      for (let y = s / 2; y < H; y += s) for (let x = s / 2; x < W; x += s) {
+        const coloured = Math.random() < 0.34;
+        D.push({ x: x + (Math.random() - 0.5) * s * 0.6, y: y + (Math.random() - 0.5) * s * 0.6, c: coloured ? 1 + Math.floor(Math.random() * 4) : 0, w: 0.6 + Math.random() * 0.8, ph: Math.random() * 6.283 });
+      }
     };
     make(); new ResizeObserver(make).observe(canvas);
+    const sm = { x: -999, y: -999, e: 0 };
+    canvas.parentElement.addEventListener('pointerdown', e => {
+      if (e.target.closest('a,button')) return;
+      const r = canvas.getBoundingClientRect(); ripples.push({ x: e.clientX - r.left, y: e.clientY - r.top, r: 0, a: 1 });
+    });
+    canvas.ripple = (x, y) => ripples.push({ x, y, r: 0, a: 0.8 });
+    const LV = 10; const buckets = Array.from({ length: BRAND.length * LV }, () => []);
     visibleLoop(canvas, (dt, t) => {
-      alpha = Math.min(1, alpha + dt * 0.8);
+      intro = Math.min(1, intro + dt * 0.7);
+      const r = canvas.getBoundingClientRect();
+      const px = pointer.x - r.left, py = pointer.y - r.top;
+      const live = fine && performance.now() - pointer.t < 6000 && px > -80 && px < W + 80 && py > -80 && py < H + 80;
+      const gx = W * (0.5 + 0.34 * Math.sin(t * 0.21)), gy = H * (0.5 + 0.3 * Math.sin(t * 0.29 + 1.3));
+      const tx = live ? px : gx, ty = live ? py : gy;
+      if (sm.x < -500) { sm.x = tx; sm.y = ty; }
+      sm.x += (tx - sm.x) * Math.min(1, dt * 7); sm.y += (ty - sm.y) * Math.min(1, dt * 7);
+      sm.e = lerp(sm.e, live ? 1 : 0.7, Math.min(1, dt * 3));
+      for (let i = ripples.length - 1; i >= 0; i--) { const q = ripples[i]; q.r += dt * 620; q.a -= dt * 0.75; if (q.a <= 0) ripples.splice(i, 1); }
       ctx.clearRect(0, 0, W, H);
-      const r = canvas.getBoundingClientRect(); const mx = pointer.x - r.left, my = pointer.y - r.top;
-      for (const p of P) {
-        p.vy += (-p.s * 14 - p.vy) * dt * 1.5;
-        p.vx += (Math.sin(t * 0.6 + p.ph) * 8 - p.vx) * dt * 1.2;
-        const dx = p.x - mx, dy = p.y - my, d2 = dx * dx + dy * dy, R = 140;
-        if (d2 < R * R) { const d = Math.sqrt(d2) || 1, f = (1 - d / R) * 900; p.vx += dx / d * f * dt; p.vy += dy / d * f * dt; }
-        p.x += p.vx * dt; p.y += p.vy * dt;
-        if (p.y < -10) { p.y = H + 10; p.x = Math.random() * W; }
-        if (p.x < -10) p.x = W + 10; if (p.x > W + 10) p.x = -10;
-        const ang = Math.atan2(p.vy, p.vx);
-        // fade near the headline so text stays crisp
-        const cx = Math.abs(p.x - W / 2) / (W * 0.34), cy = Math.abs(p.y - H * 0.5) / (H * 0.3);
-        const calm = Math.min(1, Math.max(0.12, Math.hypot(cx, cy) - 0.25));
-        ctx.globalAlpha = p.o * alpha * calm;
-        ctx.strokeStyle = p.c; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - Math.cos(ang) * p.len, p.y - Math.sin(ang) * p.len); ctx.stroke();
+      for (const b of buckets) b.length = 0;
+      const R = small() ? 150 : 210, R2 = 2 * R * R;
+      for (const d of D) {
+        const dx = d.x - sm.x, dy = d.y - sm.y, d2 = dx * dx + dy * dy, dist = Math.sqrt(d2) || 1;
+        const f = Math.exp(-d2 / R2) * sm.e;
+        let rf = 0;
+        for (const q of ripples) { const band = Math.abs(Math.hypot(d.x - q.x, d.y - q.y) - q.r); if (band < 70) rf += (1 - band / 70) * q.a; }
+        // a calm flow field everywhere, a swirl around the cursor
+        const amb = Math.sin(d.x * 0.0042 + t * 0.35) + Math.cos(d.y * 0.0051 - t * 0.27) + d.ph * 0.15;
+        const sw = Math.atan2(dy, dx) + Math.PI / 2 + 0.35;
+        const vx = Math.cos(amb) * (1 - f) + Math.cos(sw) * f, vy = Math.sin(amb) * (1 - f) + Math.sin(sw) * f;
+        const vl = Math.hypot(vx, vy) || 1, ux = vx / vl, uy = vy / vl;
+        const push = f * 18 + rf * 22;
+        const cx = d.x + (dx / dist) * push, cy = d.y + (dy / dist) * push;
+        const len = (2.4 + f * 7.5 + rf * 6) * d.w;
+        const base = d.c ? 0.13 : 0.06;
+        const tw = 0.75 + 0.25 * Math.sin(t * 1.4 + d.ph * 3);
+        const a = Math.min(1, (base * tw + f * 0.9 + rf * 0.7) * intro);
+        if (a < 0.025) continue;
+        const lv = Math.min(LV - 1, Math.floor(a * LV));
+        buckets[d.c * LV + lv].push(cx - ux * len * 0.5, cy - uy * len * 0.5, cx + ux * len * 0.5, cy + uy * len * 0.5);
+      }
+      ctx.lineCap = 'round'; ctx.lineWidth = small() ? 1.5 : 1.7;
+      for (let c = 0; c < BRAND.length; c++) for (let lv = 0; lv < LV; lv++) {
+        const b = buckets[c * LV + lv]; if (!b.length) continue;
+        ctx.strokeStyle = BRAND[c]; ctx.globalAlpha = (lv + 0.5) / LV;
+        ctx.beginPath();
+        for (let i = 0; i < b.length; i += 4) { ctx.moveTo(b[i], b[i + 1]); ctx.lineTo(b[i + 2], b[i + 3]); }
+        ctx.stroke();
       }
       ctx.globalAlpha = 1;
     });
   }
 
-  // Showreel: particles that morph between shapes
-  function morphField(canvas, labelEl) {
-    const ctx = canvas.getContext('2d');
-    let W, H, P = [], shapes = [], cur = 0, timer = 0;
-    const words = ['Aviation', 'Space', 'News in 24 hours', '3D, built from nothing'];
+  /* ======================================================================
+     Showreel: dots that swirl from one shape into the next. The label,
+     caption and play button always match the shape on screen.
+     ====================================================================== */
+  const SCENES = [
+    { w: 'Aviation', k: 'a350', t: "Air India's first A350-1000, in 43 seconds", s: '41,938 accounts reached on Instagram' },
+    { w: 'Space', k: 'chandrayaan', t: "Chandrayaan and the moon's south pole", s: 'Space explainer, 55 seconds' },
+    { w: 'News reels', k: 'indigo', t: 'The IndiGo outage, explained', s: 'Aviation news, 36 seconds' },
+    { w: 'Built in 3D', k: 'blackbox', t: 'Why the black box is orange', s: 'Aviation explainer, 52 seconds' }
+  ];
+  const swapText = (el, txt) => {
+    if (!el || el.textContent === txt) return;
+    if (reduce) { el.textContent = txt; return; }
+    el.classList.add('out');
+    setTimeout(() => { el.textContent = txt; el.classList.remove('out'); }, 300);
+  };
+  function morphField(stage) {
+    const canvas = $('#morph', stage), ctx = canvas.getContext('2d');
+    const label = $('.morph-word', stage), capT = $('.showreel-cap b', stage), capS = $('.showreel-cap span', stage), play = $('.play-btn', stage);
+    const bars = $$('.scenes button', stage);
+    let W = 0, H = 0, P = [], shapes = [], cur = 0, timer = 0, swirl = 0;
+    const DUR = 4.4;
     const draws = [
       (g, w, h) => { // airliner, top view
-        const s = Math.min(w, h) * 0.0042; g.save(); g.translate(w / 2, h / 2); g.rotate(-0.18); g.scale(s, s);
+        const s = Math.min(w, h) * 0.0044; g.save(); g.translate(w / 2, h / 2); g.rotate(-0.2); g.scale(s, s);
         g.beginPath();
         g.moveTo(0, -95); g.bezierCurveTo(9, -90, 10, -70, 10, -50); g.lineTo(10, -14); g.lineTo(92, 22); g.lineTo(92, 34); g.lineTo(10, 16);
         g.lineTo(9, 62); g.lineTo(34, 80); g.lineTo(34, 89); g.lineTo(0, 80); g.lineTo(-34, 89); g.lineTo(-34, 80); g.lineTo(-9, 62);
@@ -168,7 +281,7 @@
         g.fill(); g.restore();
       },
       (g, w, h) => { // planet with ring
-        const r = Math.min(w, h) * 0.2; g.save(); g.translate(w / 2, h / 2);
+        const r = Math.min(w, h) * 0.19; g.save(); g.translate(w / 2, h / 2);
         g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
         g.rotate(-0.35); g.lineWidth = r * 0.12; g.beginPath(); g.ellipse(0, 0, r * 1.9, r * 0.5, 0, 0, Math.PI * 2); g.stroke(); g.restore();
       },
@@ -184,44 +297,71 @@
       return Array.from({ length: n }, (_, i) => pts.length ? pts[i % pts.length] : [W / 2, H / 2]);
     };
     const build = () => {
-      const r = canvas.getBoundingClientRect(); W = r.width; H = r.height; if (!W) return;
-      canvas.width = W * DPR(); canvas.height = H * DPR(); ctx.setTransform(DPR(), 0, 0, DPR(), 0, 0);
-      const n = small() ? 900 : 1700;
+      [W, H] = sizeCanvas(canvas, ctx); if (W < 10) return;
+      const n = small() ? 950 : 1800;
       shapes = draws.map(d => sample(d, n));
-      if (P.length !== n) P = Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: 0, vy: 0, r: 1 + Math.random() * 1.4, o: 0.35 + Math.random() * 0.65, j: Math.random() * 6.28, hue: Math.random() }));
+      if (P.length !== n) P = Array.from({ length: n }, () => {
+        const a = Math.random() * 6.283, rr = Math.max(W, H) * (0.5 + Math.random() * 0.4);
+        return { x: W / 2 + Math.cos(a) * rr, y: H / 2 + Math.sin(a) * rr, vx: 0, vy: 0, z: Math.random() * 2 - 1, r: 0.9 + Math.random() * 1.3, j: Math.random() * 6.28, hue: Math.random() };
+      });
+      swirl = 1;
     };
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { build(); new ResizeObserver(build).observe(canvas); });
-    const setShape = i => { cur = i; timer = 0; if (labelEl) { labelEl.style.opacity = 0; setTimeout(() => { labelEl.textContent = words[i]; labelEl.style.opacity = 1; }, 250); } };
-    if (labelEl) labelEl.style.transition = 'opacity .25s';
+    const setShape = i => {
+      cur = (i + SCENES.length) % SCENES.length; timer = 0; swirl = 1;
+      const s = SCENES[cur];
+      swapText(label, s.w); swapText(capT, s.t); swapText(capS, s.s);
+      play.dataset.open = s.k; play.setAttribute('aria-label', `Play the reel: ${s.t}`);
+      bars.forEach((b, k) => { b.setAttribute('aria-current', k === cur ? 'true' : 'false'); $('i', b).style.setProperty('--p', k < cur ? 1 : 0); });
+    };
+    bars.forEach((b, k) => b.addEventListener('click', e => { e.stopPropagation(); setShape(k); }));
+    setShape(0);
+    stage.addEventListener('click', e => { if (!e.target.closest('button')) setShape(cur + 1); });
+    const m = { x: 0, y: 0 };
     visibleLoop(canvas, (dt, t) => {
       if (!shapes.length) return;
-      timer += dt; if (!reduce && timer > 3.4) setShape((cur + 1) % shapes.length);
+      if (!reduce) { timer += dt; if (timer > DUR) setShape(cur + 1); }
+      const bar = bars[cur] && $('i', bars[cur]); bar && bar.style.setProperty('--p', reduce ? 1 : Math.min(1, timer / DUR).toFixed(3));
+      swirl = Math.max(0, swirl - dt * 0.9);
+      const r = canvas.getBoundingClientRect();
+      const px = pointer.x - r.left, py = pointer.y - r.top;
+      const inside = fine && px > 0 && px < W && py > 0 && py < H;
+      const mx = inside ? px / W - 0.5 : Math.sin(t * 0.4) * 0.15, my = inside ? py / H - 0.5 : Math.cos(t * 0.33) * 0.12;
+      m.x = lerp(m.x, mx, Math.min(1, dt * 3)); m.y = lerp(m.y, my, Math.min(1, dt * 3));
       ctx.clearRect(0, 0, W, H);
-      const r = canvas.getBoundingClientRect(); const mx = pointer.x - r.left, my = pointer.y - r.top;
-      const T = shapes[cur];
+      ctx.globalCompositeOperation = 'lighter';
+      const T = shapes[cur], cx = W / 2, cy = H / 2;
+      const rot = Math.sin(t * 0.25) * 0.05, cr = Math.cos(rot), sr = Math.sin(rot);
+      const spring = swirl > 0.2 ? 3.5 : 7.5;
       for (let i = 0; i < P.length; i++) {
-        const p = P[i], tx = T[i][0] + Math.sin(t * 1.3 + p.j) * 1.6, ty = T[i][1] + Math.cos(t * 1.1 + p.j) * 1.6;
-        p.vx += (tx - p.x) * 7 * dt; p.vy += (ty - p.y) * 7 * dt;
-        const dx = p.x - mx, dy = p.y - my, d2 = dx * dx + dy * dy, R = 90;
-        if (d2 < R * R) { const d = Math.sqrt(d2) || 1, f = (1 - d / R) * 2600; p.vx += dx / d * f * dt; p.vy += dy / d * f * dt; }
-        p.vx *= 1 - 5.5 * dt; p.vy *= 1 - 5.5 * dt;
+        const p = P[i];
+        const bx = T[i][0] - cx, by = T[i][1] - cy;
+        const tx = cx + bx * cr - by * sr + Math.sin(t * 1.3 + p.j) * 1.8 - m.x * p.z * 34;
+        const ty = cy + bx * sr + by * cr + Math.cos(t * 1.1 + p.j) * 1.8 - m.y * p.z * 26;
+        p.vx += (tx - p.x) * spring * dt; p.vy += (ty - p.y) * spring * dt;
+        if (swirl > 0 && !reduce) { const ox = p.x - cx, oy = p.y - cy, od = Math.hypot(ox, oy) || 1, f = swirl * swirl * 1400 * (0.6 + p.z * 0.4); p.vx += (-oy / od) * f * dt; p.vy += (ox / od) * f * dt; }
+        if (inside && !reduce) { const dx = p.x - px, dy = p.y - py, d2 = dx * dx + dy * dy, R = 95; if (d2 < R * R) { const d = Math.sqrt(d2) || 1, f = (1 - d / R) * 2600; p.vx += dx / d * f * dt; p.vy += dy / d * f * dt; } }
+        p.vx *= 1 - 5 * dt; p.vy *= 1 - 5 * dt;
         p.x += p.vx * dt; p.y += p.vy * dt;
-        const sp = Math.min(1, Math.hypot(p.vx, p.vy) / 260);
-        ctx.globalAlpha = p.o;
-        ctx.fillStyle = sp > 0.25 ? (p.hue < .33 ? '#ffb547' : p.hue < .66 ? '#6ab7ff' : '#b39cff') : '#fff';
-        ctx.fillRect(p.x, p.y, p.r, p.r);
+        const sp = Math.min(1, Math.hypot(p.vx, p.vy) / 300);
+        const depth = (p.z + 1) / 2;
+        ctx.globalAlpha = Math.min(1, 0.28 + depth * 0.55 + sp * 0.2);
+        ctx.fillStyle = sp > 0.22 ? (p.hue < 0.33 ? '#ffb547' : p.hue < 0.66 ? '#6ab7ff' : '#b39cff') : (p.hue < 0.18 ? '#9cc8ff' : '#ffffff');
+        const s = p.r * (0.75 + depth * 0.6);
+        ctx.fillRect(p.x, p.y, s, s);
       }
-      ctx.globalAlpha = 1;
-    });
-    if (fine) canvas.parentElement.addEventListener('click', e => { if (!e.target.closest('button')) setShape((cur + 1) % shapes.length); });
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    }, true);
   }
 
-  // CTA: a rotating ring of particles
+  /* ======================================================================
+     CTA: a tilted torus of dots that follows the cursor
+     ====================================================================== */
   function ringField(canvas) {
     const ctx = canvas.getContext('2d');
     let W, H; const N = small() ? 900 : 1600; const pts = [];
-    for (let i = 0; i < N; i++) { const u = Math.random() * 6.283, v = Math.random() * 6.283; pts.push([u, v, Math.random()]); }
-    const size = () => { const r = canvas.getBoundingClientRect(); W = r.width; H = r.height; canvas.width = W * DPR(); canvas.height = H * DPR(); ctx.setTransform(DPR(), 0, 0, DPR(), 0, 0); };
+    for (let i = 0; i < N; i++) pts.push([Math.random() * 6.283, Math.random() * 6.283, Math.random()]);
+    const size = () => { [W, H] = sizeCanvas(canvas, ctx); };
     size(); new ResizeObserver(size).observe(canvas);
     let mxs = 0, mys = 0;
     visibleLoop(canvas, (dt, t) => {
@@ -229,49 +369,174 @@
       const r = canvas.getBoundingClientRect();
       const tx = (pointer.x - r.left) / W - 0.5, ty = (pointer.y - r.top) / H - 0.5;
       if (Math.abs(tx) < 0.8 && Math.abs(ty) < 0.8) { mxs += (tx - mxs) * dt * 2; mys += (ty - mys) * dt * 2; }
-      const cx = small() ? W * 0.5 : W * 0.7, cy = small() ? H * 0.78 : H * 0.5, R = Math.min(W, H) * (small() ? 0.36 : 0.34), rr = R * 0.32;
+      const cx = small() ? W * 0.5 : W * 0.7, cy = small() ? H * 0.8 : H * 0.5, R = Math.min(W, H) * (small() ? 0.36 : 0.34), rr = R * 0.32;
       const ay = Math.sin(t * 0.35) * 0.55 + mxs * 1.1, ax = 0.42 + Math.sin(t * 0.27) * 0.18 + mys * 0.7;
       const cY = Math.cos(ay), sY = Math.sin(ay), cX = Math.cos(ax), sX = Math.sin(ax);
+      ctx.globalCompositeOperation = 'lighter';
       for (const [u, v0, k] of pts) {
         const v = v0 + t * 0.4;
-        let x = (R + rr * Math.cos(v)) * Math.cos(u), y = (R + rr * Math.cos(v)) * Math.sin(u), z = rr * Math.sin(v);
-        let x2 = x * cY + z * sY, z2 = -x * sY + z * cY;
-        let y2 = y * cX - z2 * sX, z3 = y * sX + z2 * cX;
+        const x = (R + rr * Math.cos(v)) * Math.cos(u), y = (R + rr * Math.cos(v)) * Math.sin(u), z = rr * Math.sin(v);
+        const x2 = x * cY + z * sY, z2 = -x * sY + z * cY;
+        const y2 = y * cX - z2 * sX, z3 = y * sX + z2 * cX;
         const f = 600 / (600 + z3), px = cx + x2 * f, py = cy + y2 * f;
         const depth = (z3 + R + rr) / (2 * (R + rr));
-        ctx.globalAlpha = (0.18 + (1 - depth) * 0.82) * (small() ? 0.55 : 1);
+        ctx.globalAlpha = (0.16 + (1 - depth) * 0.8) * (small() ? 0.5 : 1);
         ctx.fillStyle = k < 0.07 ? '#ffb547' : k < 0.12 ? '#6ab7ff' : '#fff';
         const s = 0.8 + (1 - depth) * 1.6; ctx.fillRect(px, py, s, s);
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     });
   }
 
-  heroField($('#field'));
-  morphField($('#morph'), $('.morph-word'));
-  ringField($('#ring'));
+  /* ======================================================================
+     Globe: dotted Earth on a 2D canvas (no WebGL), with flight arcs
+     leaving Indian cities. Drag to spin it.
+     ====================================================================== */
+  function globe(canvas) {
+    const ctx = canvas.getContext('2d');
+    const DEG = Math.PI / 180;
+    const CITY = { del: [28.56, 77.1], bom: [19.09, 72.87], blr: [13.2, 77.7], hyd: [17.24, 78.43], lhr: [51.47, -0.45], dxb: [25.25, 55.36], sin: [1.36, 103.99], jfk: [40.64, -73.78], fra: [50.03, 8.57], hnd: [35.55, 139.78], syd: [-33.94, 151.18], cdg: [49, 2.55], jnb: [-26.14, 28.24], sfo: [37.62, -122.38], sea: [47.45, -122.3], tls: [43.63, 1.37] };
+    const ROUTES = [['del', 'lhr'], ['bom', 'jfk'], ['blr', 'sin'], ['hyd', 'dxb'], ['del', 'hnd'], ['blr', 'fra'], ['bom', 'syd'], ['del', 'tls'], ['blr', 'sfo'], ['hyd', 'cdg'], ['bom', 'jnb'], ['del', 'sea']];
+    const vec = (lat, lon) => [Math.cos(lat * DEG) * Math.sin(lon * DEG), Math.sin(lat * DEG), Math.cos(lat * DEG) * Math.cos(lon * DEG)];
+    let pts = null, flag = null, rnd = null, n = 0;
+    const arcs = ROUTES.map(([a, b], i) => {
+      const A = vec(...CITY[a]), B = vec(...CITY[b]);
+      const om = Math.acos(clamp(A[0] * B[0] + A[1] * B[1] + A[2] * B[2], -1, 1)), so = Math.sin(om) || 1, h = 0.06 + om * 0.13, S = 72;
+      const line = [];
+      for (let k = 0; k <= S; k++) {
+        const t = k / S, wa = Math.sin((1 - t) * om) / so, wb = Math.sin(t * om) / so, lift = 1 + h * Math.sin(Math.PI * t);
+        line.push([(A[0] * wa + B[0] * wb) * lift, (A[1] * wa + B[1] * wb) * lift, (A[2] * wa + B[2] * wb) * lift]);
+      }
+      return { line, delay: i * 0.37, speed: 0.2 + (i % 4) * 0.035 };
+    });
+    const cities = Object.values(CITY).map(c => ({ v: vec(...c), ph: Math.random() }));
+    let loading = false;
+    const load = () => {
+      if (loading) return; loading = true;
+      fetch('data/earth.bin').then(r => r.arrayBuffer()).then(buf => {
+        const dv = new DataView(buf), N = Math.floor(buf.byteLength / 5);
+        pts = new Float32Array(N * 3); flag = new Uint8Array(N); rnd = new Float32Array(N);
+        for (let i = 0; i < N; i++) {
+          const v = vec(dv.getInt16(i * 5, true) / 100, dv.getInt16(i * 5 + 2, true) / 100);
+          pts[i * 3] = v[0]; pts[i * 3 + 1] = v[1]; pts[i * 3 + 2] = v[2]; flag[i] = dv.getUint8(i * 5 + 4); rnd[i] = Math.random();
+        }
+        n = N;
+      }).catch(() => {});
+    };
+    new IntersectionObserver(([en], ob) => { if (en.isIntersecting) { load(); ob.disconnect(); } }, { rootMargin: '600px' }).observe(canvas);
 
-  /* ---------- globe (drag to spin) ---------- */
-  const gCanvas = $('#globe');
-  if (typeof GlobeLib !== 'undefined') {
-    GlobeLib.createGlobe(gCanvas, { mobile: small(), dataUrl: 'data/earth.bin' }).then(g => {
-      new IntersectionObserver(([en]) => g.setRunning(en.isIntersecting), { rootMargin: '100px' }).observe(gCanvas);
-      let down = null;
-      gCanvas.style.touchAction = 'pan-y'; gCanvas.style.cursor = 'grab';
-      gCanvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; gCanvas.setPointerCapture(e.pointerId); gCanvas.style.cursor = 'grabbing'; });
-      gCanvas.addEventListener('pointermove', e => { if (!down) return; g.nudge((e.clientX - down[0]) * 0.006, (e.clientY - down[1]) * 0.004); down = [e.clientX, e.clientY]; });
-      const up = () => { down = null; gCanvas.style.cursor = 'grab'; };
-      gCanvas.addEventListener('pointerup', up); gCanvas.addEventListener('pointercancel', up);
-    }).catch(() => {});
+    let W = 0, H = 0;
+    const size = () => { [W, H] = sizeCanvas(canvas, ctx); };
+    size(); new ResizeObserver(size).observe(canvas);
+    const st = { yaw: 78 * DEG, pitch: 20 * DEG, vy: 0, vp: 0, drag: null, reveal: 0, born: -1 };
+    canvas.style.touchAction = 'pan-y'; canvas.style.cursor = 'grab';
+    canvas.addEventListener('pointerdown', e => { st.drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; });
+    canvas.addEventListener('pointermove', e => {
+      if (!st.drag) return;
+      const dx = e.clientX - st.drag[0], dy = e.clientY - st.drag[1];
+      st.yaw -= dx * 0.007; st.pitch = clamp(st.pitch + dy * 0.004, -0.6, 1.0);
+      st.vy = -dx * 0.42; st.vp = dy * 0.24; st.drag = [e.clientX, e.clientY];
+    });
+    const up = () => { st.drag = null; canvas.style.cursor = 'grab'; };
+    canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+
+    const LV = 8, land = Array.from({ length: LV }, () => []), india = Array.from({ length: LV }, () => []);
+    visibleLoop(canvas, (dt, t) => {
+      if (W < 10) return;
+      ctx.clearRect(0, 0, W, H);
+      const R = Math.min(W * 0.42, H * 0.37), cx = W / 2, cy = H * 0.43;
+      // atmosphere and ocean
+      const halo = ctx.createRadialGradient(cx, cy, R * 0.9, cx, cy, R * 1.32);
+      halo.addColorStop(0, 'rgba(95,170,255,.28)'); halo.addColorStop(1, 'rgba(95,170,255,0)');
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, R * 1.32, 0, 6.283); ctx.fill();
+      const sea = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.1, cx, cy, R);
+      sea.addColorStop(0, '#16305a'); sea.addColorStop(1, '#060d1d');
+      ctx.fillStyle = sea; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.283); ctx.fill();
+      if (!n) return;
+      if (st.born < 0) st.born = t;
+      if (!st.drag) {
+        st.yaw += (reduce ? 0 : 0.1) * dt + st.vy * dt; st.pitch = clamp(st.pitch + st.vp * dt, -0.6, 1.0);
+        st.vy *= Math.pow(0.04, dt); st.vp *= Math.pow(0.04, dt);
+        st.pitch = lerp(st.pitch, 20 * DEG, Math.min(1, dt * 0.4));
+      }
+      st.reveal = reduce ? 1 : Math.min(1, (t - st.born) * 0.6);
+      const cY = Math.cos(st.yaw), sY = Math.sin(st.yaw), cP = Math.cos(st.pitch), sP = Math.sin(st.pitch);
+      const proj = (x, y, z) => { const x1 = x * cY - z * sY, z1 = x * sY + z * cY; return [x1, y * cP - z1 * sP, y * sP + z1 * cP]; };
+      for (let l = 0; l < LV; l++) { land[l].length = 0; india[l].length = 0; }
+      const skip = small() ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        const fl = flag[i];
+        if (!fl && skip > 1 && i % skip) continue;
+        const [x, y, z] = proj(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]);
+        if (z < 0.02) continue;
+        const rv = clamp((st.reveal - rnd[i] * 0.85) / 0.15, 0, 1);
+        const a = Math.min(1, z * 1.6) * (0.35 + 0.65 * z) * rv; if (a < 0.04) continue;
+        const lv = Math.min(LV - 1, Math.floor(a * LV));
+        (fl ? india : land)[lv].push(cx + x * R, cy - y * R);
+      }
+      const ds = small() ? 1.6 : 1.7;
+      for (let l = 0; l < LV; l++) {
+        const al = (l + 0.5) / LV;
+        if (land[l].length) { ctx.fillStyle = '#a9c8f5'; ctx.globalAlpha = al * 0.9; const b = land[l]; for (let k = 0; k < b.length; k += 2) ctx.fillRect(b[k] - ds / 2, b[k + 1] - ds / 2, ds, ds); }
+        if (india[l].length) { ctx.fillStyle = '#ffb547'; ctx.globalAlpha = al; const b = india[l]; for (let k = 0; k < b.length; k += 2) ctx.fillRect(b[k] - ds * 0.6, b[k + 1] - ds * 0.6, ds * 1.2, ds * 1.2); }
+      }
+      // flight arcs: a bright head with a fading tail
+      const on = clamp((st.reveal - 0.6) * 2.5, 0, 1);
+      ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; ctx.lineWidth = small() ? 1.4 : 1.7;
+      for (const arc of arcs) {
+        const head = reduce ? 1 : ((t * arc.speed + arc.delay) % 1.6), tail = head - 0.4;
+        const L = arc.line, last = L.length - 1;
+        let prevPt = null;
+        for (let k = 0; k <= last; k++) {
+          const u = k / last; if (u > head || u < tail) { prevPt = null; continue; }
+          const [x, y, z] = proj(...L[k]);
+          const hidden = z < 0 && x * x + y * y < 1;
+          const sx = cx + x * R, sy = cy - y * R;
+          if (prevPt && !hidden) {
+            ctx.globalAlpha = clamp((u - tail) / 0.4, 0, 1) * on * clamp(z + 0.4, 0, 1);
+            ctx.strokeStyle = u > head - 0.03 ? '#fff3dc' : '#ff9f3a';
+            ctx.beginPath(); ctx.moveTo(prevPt[0], prevPt[1]); ctx.lineTo(sx, sy); ctx.stroke();
+          }
+          prevPt = hidden ? null : [sx, sy];
+        }
+      }
+      // city lights
+      for (const c of cities) {
+        const [x, y, z] = proj(...c.v); if (z < 0.05) continue;
+        const sx = cx + x * R, sy = cy - y * R, pulse = reduce ? 0.5 : (t * 0.8 + c.ph) % 1;
+        ctx.globalAlpha = on * z * (1 - pulse) * 0.6; ctx.strokeStyle = '#ffcf87'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(sx, sy, 3 + pulse * 10, 0, 6.283); ctx.stroke();
+        ctx.globalAlpha = on * z; ctx.fillStyle = '#ffe3b5'; ctx.beginPath(); ctx.arc(sx, sy, 2.4, 0, 6.283); ctx.fill();
+      }
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    }, true);
   }
 
-  /* ---------- typing helpers ---------- */
+  heroField($('#field'));
+  morphField($('#showreel'));
+  ringField($('#ring'));
+  globe($('#globe'));
+
+  /* ---------- text helpers ---------- */
   const typeOnce = (el, speed = 16) => {
     const text = el.dataset.full; let i = 0;
     const typed = $('.typed', el) || el;
     const caret = $('.caret', el);
-    const go = () => { i = Math.min(text.length, i + 1); typed.textContent = text.slice(0, i); if (i < text.length) setTimeout(go, speed + Math.random() * 22); else if (caret && !el.closest('.cta')) setTimeout(() => (caret.style.display = 'none'), 1400); };
+    caret && caret.classList.add('typing');
+    const go = () => { i = Math.min(text.length, i + 1); typed.textContent = text.slice(0, i); if (i < text.length) setTimeout(go, speed + Math.random() * 22); else caret && caret.classList.remove('typing'); };
     go();
+  };
+  // wraps each word of a heading so it can slide up out of a mask
+  const maskWords = el => {
+    if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', el.textContent.trim());
+    el.innerHTML = el.textContent.trim().split(/\s+/).map(w => `<span class="rw" aria-hidden="true"><span>${w}</span></span>`).join(' ');
+  };
+  // wraps every character so copy can fill from grey to ink as you scroll
+  const splitChars = el => {
+    const txt = el.textContent.trim();
+    el.setAttribute('aria-label', txt);
+    el.innerHTML = txt.split(/\s+/).map(w => `<span class="w" aria-hidden="true" style="white-space:nowrap">${[...w].map(c => `<span class="fc">${c}</span>`).join('')}</span>`).join(' ');
+    return $$('.fc', el);
   };
 
   /* ======================================================================
@@ -281,7 +546,7 @@
   gsap.registerPlugin(ScrollTrigger);
 
   if (!reduce && typeof Lenis !== 'undefined') {
-    lenis = new Lenis({ lerp: 0.1 });
+    lenis = new Lenis({ lerp: 0.09 });
     lenis.on('scroll', ScrollTrigger.update);
     gsap.ticker.add(t => lenis.raf(t * 1000)); gsap.ticker.lagSmoothing(0);
   }
@@ -298,90 +563,143 @@
     const to = +c.dataset.to;
     if (reduce) return;
     c.textContent = '0';
-    ScrollTrigger.create({ trigger: c, start: 'top 92%', once: true, onEnter: () => { const o = { v: 0 }; gsap.to(o, { v: to, duration: 2, ease: 'power3.out', onUpdate: () => (c.textContent = fmt(o.v)) }); } });
+    ScrollTrigger.create({ trigger: c, start: 'top 92%', once: true, onEnter: () => { const o = { v: 0 }; gsap.to(o, { v: to, duration: 2.2, ease: 'expo.out', onUpdate: () => (c.textContent = fmt(o.v)) }); } });
   });
 
-  // typing setup (keep text in HTML for no-JS, clear it for the effect)
-  $$('.type-on').forEach(el => { el.dataset.full = el.textContent.trim(); });
   const cta = $('#cta-title'); cta.dataset.full = cta.dataset.text;
   const st = $('#typeLine'); const stText = st.dataset.text;
 
-  if (reduce) {
-    $$('.caret').forEach(c => (c.style.display = 'none'));
-    return;
+  if (reduce) { $$('.caret').forEach(c => (c.style.display = 'none')); return; }
+
+  /* ---------- magnetic pills and spotlight cards (mouse only) ---------- */
+  if (fine) {
+    $$('.btn, .car-nav button').forEach(b => {
+      const qx = gsap.quickTo(b, 'x', { duration: 0.6, ease: 'power3' }), qy = gsap.quickTo(b, 'y', { duration: 0.6, ease: 'power3' });
+      b.addEventListener('pointermove', e => { const r = b.getBoundingClientRect(); qx((e.clientX - r.left - r.width / 2) * 0.22); qy((e.clientY - r.top - r.height / 2) * 0.32); });
+      b.addEventListener('pointerleave', () => { qx(0); qy(0); });
+    });
+    const spot = (el, light, deg) => {
+      el.addEventListener('pointermove', e => {
+        const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+        light.style.setProperty('--mx', `${x * 100}%`); light.style.setProperty('--my', `${y * 100}%`);
+        if (deg) gsap.to(el, { rotateY: (x - 0.5) * deg, rotateX: -(y - 0.5) * deg, transformPerspective: 1000, duration: 0.6, ease: 'power3', overwrite: 'auto' });
+      });
+      if (deg) el.addEventListener('pointerleave', () => gsap.to(el, { rotateX: 0, rotateY: 0, duration: 1, ease: 'elastic.out(1,0.5)', overwrite: 'auto' }));
+    };
+    $$('.f-card').forEach(c => spot(c, $('.in', c) || c, c.classList.contains('is-globe') ? 0 : 5));
+    $$('.plan').forEach(p => spot(p, p, 6));
   }
 
-  // hero intro
+  /* ---------- hero: the headline types itself in ---------- */
   const h1 = $('.hero h1');
-  h1.innerHTML = h1.textContent.split(' ').map(w => `<span class="w"><span>${w}</span></span>`).join(' ');
-  gsap.timeline({ defaults: { ease: 'expo.out' } })
-    .from('.hero-logo', { y: 16, autoAlpha: 0, duration: 1 })
-    .from('.hero h1 .w > span', { yPercent: 110, duration: 1.2, stagger: 0.07 }, 0.1)
-    .from('.hero .lead', { y: 18, autoAlpha: 0, duration: 1 }, 0.45)
-    .from('.hero-cta .btn', { y: 16, autoAlpha: 0, duration: 0.9, stagger: 0.07 }, 0.55)
-    .from('.hero-note', { y: 12, autoAlpha: 0, duration: 0.9 }, 0.7)
-    .from('.nav-in > *', { y: -14, autoAlpha: 0, duration: 0.9, stagger: 0.05 }, 0.2);
-  gsap.to('.hero-in', { y: -60, autoAlpha: 0, ease: 'none', scrollTrigger: { trigger: '.hero', start: '35% top', end: 'bottom top', scrub: true } });
+  const hText = h1.textContent.trim();
+  h1.innerHTML = hText.split(' ').map(w => `<span class="w" aria-hidden="true">${[...w].map(c => `<span class="ch">${c}</span>`).join('')}</span>`).join(' ');
+  const chars = $$('.ch', h1);
+  const hCaret = document.createElement('span'); hCaret.className = 'caret typing'; hCaret.setAttribute('aria-hidden', 'true');
+  chars[0].before(hCaret);
+  gsap.set(['.hero-logo', '.hero .lead', '.hero-cta .btn', '.hero-note'], { autoAlpha: 0, y: 16 });
+  gsap.from('.nav-in > *', { y: -14, autoAlpha: 0, duration: 1, stagger: 0.06, ease: 'expo.out', delay: 0.1 });
+  gsap.to('.hero-logo', { autoAlpha: 1, y: 0, duration: 1, ease: 'expo.out', delay: 0.15 });
+  let ci = 0, restDone = false;
+  const heroRest = () => {
+    if (restDone) return; restDone = true;
+    gsap.timeline({ defaults: { ease: 'expo.out', duration: 1.1 } })
+      .to('.hero .lead', { autoAlpha: 1, y: 0 })
+      .to('.hero-cta .btn', { autoAlpha: 1, y: 0, stagger: 0.08 }, 0.12)
+      .to('.hero-note', { autoAlpha: 1, y: 0 }, 0.3);
+  };
+  const typeHero = () => {
+    if (ci < chars.length) {
+      chars[ci].classList.add('on'); chars[ci].after(hCaret);
+      const c = hText.replace(/ /g, '')[ci]; ci++;
+      if (ci >= Math.round(chars.length * 0.55)) heroRest();
+      setTimeout(typeHero, (c === ',' || c === '.' ? 160 : 34) + Math.random() * 26);
+    } else {
+      hCaret.classList.remove('typing');
+      setTimeout(() => gsap.to(hCaret, { autoAlpha: 0, duration: 0.6 }), 2600);
+      const f = $('#field'), r = f.getBoundingClientRect(), hr = h1.getBoundingClientRect();
+      f.ripple && f.ripple(hr.left - r.left + hr.width / 2, hr.top - r.top + hr.height / 2);
+    }
+  };
+  setTimeout(typeHero, 450);
+  gsap.to('.hero-in', { y: -70, scale: 0.97, autoAlpha: 0, ease: 'none', scrollTrigger: { trigger: '.hero', start: '30% top', end: 'bottom top', scrub: true } });
 
-  // showreel grows to full width
-  gsap.fromTo('#showreel', { scale: 0.86, borderRadius: 44 }, { scale: 1, borderRadius: 24, ease: 'none', scrollTrigger: { trigger: '#showreel', start: 'top bottom', end: 'top 12%', scrub: true } });
+  // showreel grows from a framed card to nearly full width
+  gsap.fromTo('#showreel', { scale: 0.84, borderRadius: 48, y: 30 }, { scale: 1, borderRadius: 24, y: 0, ease: 'none', scrollTrigger: { trigger: '#showreel', start: 'top bottom', end: 'top 14%', scrub: true } });
+  gsap.from('.showreel .morph-label, .showreel .scenes, .showreel-cap, .play-btn', { y: 20, autoAlpha: 0, stagger: 0.08, duration: 1.1, ease: 'expo.out', scrollTrigger: { trigger: '#showreel', start: 'top 60%', once: true } });
 
-  // icon row drifts with scroll
-  const iconLoop = gsap.to('#icons', { xPercent: -33.333, duration: 40, ease: 'none', repeat: -1 });
-  ScrollTrigger.create({ start: 0, end: 'max', onUpdate: s => { gsap.to(iconLoop, { timeScale: 1 + Math.min(Math.abs(s.getVelocity()) / 300, 6) * s.direction, duration: 0.2, overwrite: true }); gsap.to(iconLoop, { timeScale: 1, duration: 1.2, delay: 0.25 }); } });
-  gsap.from('.ic', { y: 30, autoAlpha: 0, scale: 0.6, stagger: { each: 0.025, from: 'center' }, duration: 0.9, ease: 'back.out(2)', scrollTrigger: { trigger: '.icons', start: 'top 92%', once: true } });
-
-  // statement types as you scroll, with the rest ghosted
-  const sTyped = $('.typed', st), sGhost = $('.ghost', st);
+  // statement types as you scroll, the rest waits in grey
+  const sTyped = $('.typed', st), sGhost = $('.ghost', st), sCaret = $('.caret', st);
   const paint = p => { const n = Math.round(stText.length * p); sTyped.textContent = stText.slice(0, n); sGhost.textContent = stText.slice(n); };
   paint(0);
-  ScrollTrigger.create({ trigger: st, start: 'top 80%', end: 'bottom 40%', scrub: true, onUpdate: s => paint(s.progress) });
+  ScrollTrigger.create({ trigger: st, start: 'top 82%', end: 'bottom 42%', scrub: 0.6, onUpdate: s => { paint(s.progress); sCaret && sCaret.classList.toggle('typing', s.progress > 0 && s.progress < 1); } });
 
-  // features: card rises, copy types
+  // section headings slide up out of a mask, word by word
+  $$('.sec-top h2, .proof-head h2, .pricing-head h2, .faq h2, .about h2').forEach(h => {
+    maskWords(h);
+    gsap.from($$('.rw > span', h), { yPercent: 115, rotate: 3, duration: 1.2, stagger: 0.05, ease: 'expo.out', scrollTrigger: { trigger: h, start: 'top 86%', once: true } });
+  });
+  $$('.sec-top p, .proof-head p, .pricing-head .eyebrow, .pricing-head p').forEach(p => gsap.from(p, { y: 24, autoAlpha: 0, duration: 1.1, ease: 'expo.out', scrollTrigger: { trigger: p, start: 'top 90%', once: true } }));
+
+  // features: card floats up, copy fills from grey to ink while you read
   $$('.feature').forEach(f => {
-    const card = $('.f-card', f), p = $('.type-on', f);
-    p.textContent = '';
-    gsap.from(card, { y: 90, scale: 0.94, autoAlpha: 0, duration: 1.3, ease: 'expo.out', scrollTrigger: { trigger: f, start: 'top 80%', once: true } });
-    gsap.from($('h3', f), { y: 24, autoAlpha: 0, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: f, start: 'top 75%', once: true } });
-    gsap.from($('.btn', f), { y: 16, autoAlpha: 0, duration: 1, delay: 0.4, ease: 'expo.out', scrollTrigger: { trigger: f, start: 'top 75%', once: true } });
-    ScrollTrigger.create({ trigger: f, start: 'top 72%', once: true, onEnter: () => typeOnce(p) });
-    gsap.to($('.in', card), { yPercent: -4, ease: 'none', scrollTrigger: { trigger: f, start: 'top bottom', end: 'bottom top', scrub: true } });
+    const card = $('.f-card', f), p = $('.fill-on', f);
+    gsap.from(card, { y: 110, scale: 0.92, autoAlpha: 0, duration: 1.5, ease: 'expo.out', scrollTrigger: { trigger: f, start: 'top 82%', once: true } });
+    gsap.from($('h3', f), { y: 26, autoAlpha: 0, duration: 1.1, ease: 'expo.out', scrollTrigger: { trigger: f, start: 'top 76%', once: true } });
+    gsap.from($('.btn', f), { y: 16, autoAlpha: 0, duration: 1, delay: 0.3, ease: 'expo.out', scrollTrigger: { trigger: f, start: 'top 76%', once: true } });
+    if (p) {
+      const cs = splitChars(p);
+      let lit = 0;
+      ScrollTrigger.create({ trigger: p, start: 'top 85%', end: small() ? 'bottom 55%' : 'bottom 60%', scrub: true, onUpdate: s => {
+        const want = Math.round(s.progress * cs.length);
+        if (want > lit) for (let i = lit; i < want; i++) cs[i].classList.add('on'); else for (let i = want; i < lit; i++) cs[i].classList.remove('on');
+        lit = want;
+      } });
+    }
+    const inner = $('.in', card);
+    inner && gsap.to(inner, { yPercent: -4, ease: 'none', scrollTrigger: { trigger: f, start: 'top bottom', end: 'bottom top', scrub: true } });
   });
   // feature 1 pieces
-  gsap.from('.c-stat', { y: 30, autoAlpha: 0, stagger: 0.15, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.c-phone', start: 'top 70%', once: true } });
-  gsap.to('.c-stat.s1', { y: -40, ease: 'none', scrollTrigger: { trigger: '.c-phone', start: 'top bottom', end: 'bottom top', scrub: true } });
-  gsap.to('.c-stat.s2', { y: 30, ease: 'none', scrollTrigger: { trigger: '.c-phone', start: 'top bottom', end: 'bottom top', scrub: true } });
+  gsap.from('.c-stat', { y: 34, autoAlpha: 0, scale: 0.9, stagger: 0.15, duration: 1.1, ease: 'expo.out', scrollTrigger: { trigger: '.c-phone', start: 'top 70%', once: true } });
+  gsap.to('.c-stat.s1', { y: -46, ease: 'none', scrollTrigger: { trigger: '.c-phone', start: 'top bottom', end: 'bottom top', scrub: true } });
+  gsap.to('.c-stat.s2', { y: 34, ease: 'none', scrollTrigger: { trigger: '.c-phone', start: 'top bottom', end: 'bottom top', scrub: true } });
+  gsap.to('.c-stat.s3', { y: -22, ease: 'none', scrollTrigger: { trigger: '.c-phone', start: 'top bottom', end: 'bottom top', scrub: true } });
   const pv = $('.c-phone video');
-  new IntersectionObserver(([en]) => { if (en.isIntersecting) { if (!pv.src) pv.src = pv.dataset.lazy; pv.play().catch(() => {}); } else pv.pause(); }, { threshold: 0.3 }).observe(pv);
+  pv && new IntersectionObserver(([en]) => { if (en.isIntersecting) { if (!pv.src) pv.src = pv.dataset.lazy; pv.play().catch(() => {}); } else pv.pause(); }, { threshold: 0.3 }).observe(pv);
   // feature 2 rows tick in
-  gsap.from('.c-news .row', { x: -30, autoAlpha: 0, stagger: 0.18, duration: 0.9, ease: 'expo.out', scrollTrigger: { trigger: '.c-news', start: 'top 70%', once: true } });
+  gsap.from('.c-news .row', { x: -30, autoAlpha: 0, stagger: 0.16, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.c-news', start: 'top 72%', once: true } });
 
   // work + proof
-  gsap.from('.rc', { x: 120, autoAlpha: 0, stagger: 0.06, duration: 1.2, ease: 'expo.out', scrollTrigger: { trigger: '#carousel', start: 'top 85%', once: true } });
-  gsap.from('.proof-box', { y: 60, autoAlpha: 0, duration: 1.2, ease: 'expo.out', scrollTrigger: { trigger: '.proof-box', start: 'top 85%', once: true } });
+  gsap.from('.rc', { x: 140, autoAlpha: 0, stagger: 0.06, duration: 1.3, ease: 'expo.out', scrollTrigger: { trigger: '#carousel', start: 'top 85%', once: true } });
+  gsap.from('.proof-box', { y: 60, scale: 0.97, autoAlpha: 0, duration: 1.3, ease: 'expo.out', scrollTrigger: { trigger: '.proof-box', start: 'top 85%', once: true } });
+  gsap.from('.proof-grid > *', { y: 30, autoAlpha: 0, stagger: 0.07, duration: 1.1, ease: 'expo.out', scrollTrigger: { trigger: '.proof-grid', start: 'top 88%', once: true } });
 
   // pricing
-  gsap.from('.pricing-head > *', { y: 30, autoAlpha: 0, stagger: 0.08, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.pricing-head', start: 'top 82%', once: true } });
-  gsap.from('.plan', { y: 70, autoAlpha: 0, stagger: 0.09, duration: 1.2, ease: 'expo.out', scrollTrigger: { trigger: '.plans', start: 'top 85%', once: true } });
+  gsap.from('.plan', { y: 80, autoAlpha: 0, stagger: 0.09, duration: 1.3, ease: 'expo.out', scrollTrigger: { trigger: '.plans', start: 'top 85%', once: true } });
   gsap.from('.custom', { y: 50, autoAlpha: 0, duration: 1.2, ease: 'expo.out', scrollTrigger: { trigger: '.custom', start: 'top 90%', once: true } });
-  gsap.from('.custom .mix span', { scale: 0.6, autoAlpha: 0, stagger: 0.05, duration: 0.8, ease: 'back.out(2)', scrollTrigger: { trigger: '.custom', start: 'top 85%', once: true } });
-  if (fine) $$('.plan').forEach(pl => {
-    pl.addEventListener('pointermove', e => { const r = pl.getBoundingClientRect(); gsap.to(pl, { rotateY: ((e.clientX - r.left) / r.width - 0.5) * 6, rotateX: -((e.clientY - r.top) / r.height - 0.5) * 6, transformPerspective: 900, duration: 0.5, ease: 'power3' }); });
-    pl.addEventListener('pointerleave', () => gsap.to(pl, { rotateX: 0, rotateY: 0, duration: 0.8, ease: 'elastic.out(1,0.5)' }));
-  });
+  gsap.from('.custom .mix span', { scale: 0.6, autoAlpha: 0, stagger: 0.05, duration: 0.9, ease: 'back.out(2)', scrollTrigger: { trigger: '.custom', start: 'top 85%', once: true } });
 
   // faq, about
-  gsap.from('.qa', { y: 24, autoAlpha: 0, stagger: 0.07, duration: 0.9, ease: 'expo.out', scrollTrigger: { trigger: '.faq-list', start: 'top 85%', once: true } });
-  gsap.from('.credit', { y: 24, autoAlpha: 0, stagger: 0.1, duration: 0.9, ease: 'expo.out', scrollTrigger: { trigger: '.credits', start: 'top 90%', once: true } });
+  gsap.from('.qa', { y: 24, autoAlpha: 0, stagger: 0.07, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.faq-list', start: 'top 85%', once: true } });
+  gsap.from('.about-copy > p, .credit', { y: 24, autoAlpha: 0, stagger: 0.08, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.about-copy', start: 'top 88%', once: true } });
 
   // CTA panel grows, heading types
   gsap.fromTo('.cta', { scale: 0.9, borderRadius: 48 }, { scale: 1, borderRadius: 28, ease: 'none', scrollTrigger: { trigger: '.cta', start: 'top bottom', end: 'top 25%', scrub: true } });
   $('.typed', cta).textContent = '';
-  ScrollTrigger.create({ trigger: '.cta', start: 'top 60%', once: true, onEnter: () => typeOnce(cta, 38) });
-  gsap.from('.cta p, .cta-btns .btn', { y: 20, autoAlpha: 0, stagger: 0.08, duration: 1, delay: 0.9, ease: 'expo.out', scrollTrigger: { trigger: '.cta', start: 'top 60%', once: true } });
+  ScrollTrigger.create({ trigger: '.cta', start: 'top 60%', once: true, onEnter: () => typeOnce(cta, 40) });
+  gsap.from('.cta p, .cta-btns .btn', { y: 20, autoAlpha: 0, stagger: 0.08, duration: 1, delay: 1, ease: 'expo.out', scrollTrigger: { trigger: '.cta', start: 'top 60%', once: true } });
 
-  // footer wordmark rises
-  gsap.fromTo('.wordmark', { yPercent: 70 }, { yPercent: 18, ease: 'none', scrollTrigger: { trigger: '.footer', start: 'top bottom', end: 'bottom bottom', scrub: true } });
+  // footer wordmark rises, and its letters float up under the cursor
+  const wm = $('.wordmark');
+  gsap.fromTo(wm, { yPercent: 70 }, { yPercent: 18, ease: 'none', scrollTrigger: { trigger: '.footer', start: 'top bottom', end: 'bottom bottom', scrub: true } });
+  if (fine) {
+    wm.innerHTML = [...wm.textContent].map(c => c === ' ' ? ' ' : `<span class="l">${c}</span>`).join('');
+    wm.classList.add('split');
+    const ls = $$('.l', wm).map(l => ({ el: l, q: gsap.quickTo(l, 'y', { duration: 0.7, ease: 'power3' }), r: gsap.quickTo(l, 'rotate', { duration: 0.7, ease: 'power3' }) }));
+    const foot = $('.footer');
+    foot.addEventListener('pointermove', e => ls.forEach(o => { const b = o.el.getBoundingClientRect(), dx = e.clientX - (b.left + b.width / 2), f = Math.exp(-(dx * dx) / (2 * 110 * 110)); o.q(-f * b.height * 0.14); o.r(f * (dx > 0 ? -4 : 4)); }));
+    foot.addEventListener('pointerleave', () => ls.forEach(o => { o.q(0); o.r(0); }));
+  }
 
   addEventListener('load', () => ScrollTrigger.refresh());
 })();

@@ -20,7 +20,17 @@
     { k: 'window', t: 'The tiny hole in a plane window', c: 'Aviation', l: '1:01' },
     { k: 'oxygen', t: 'How cabin oxygen masks work', c: 'Aviation', l: '0:37' },
     { k: 'contrails', t: 'What a contrail really is', c: 'Aviation', l: '1:01' },
-    { k: 'tyres', t: 'Why aircraft tyres hold nitrogen', c: 'Aviation', l: '0:56' }
+    { k: 'tyres', t: 'Why aircraft tyres hold nitrogen', c: 'Aviation', l: '0:56' },
+    { k: 'spaceplane', t: "A satellite looks inside China's space plane", c: 'Space news', l: '0:37' },
+    { k: 'flight24', t: 'The plane that flew 24 hours non-stop', c: 'Aviation', l: '0:41' },
+    { k: 'tunnel', t: "India's undersea bullet train tunnel", c: 'Infrastructure', l: '0:39' },
+    { k: 'lightning', t: 'Why lightning does not bring planes down', c: 'Aviation', l: '0:39' },
+    { k: 'cabinlights', t: 'Why cabin lights dim before take-off', c: 'Aviation', l: '0:48' },
+    { k: 'pillar', t: "Delhi's iron pillar that never rusts", c: 'History and science', l: '0:52' },
+    { k: 'rails', t: 'How train tracks lost their gaps', c: 'Explainer', l: '0:58' },
+    { k: 'seedvault', t: "The Arctic vault that backs up the world's crops", c: 'Explainer', l: '1:01' },
+    { k: 'seasalt', t: 'Why the sea is salty', c: 'Science', l: '0:56' },
+    { k: 'roopkund', t: "Roopkund, the skeleton lake", c: 'Mystery', l: '0:39' }
   ];
 
   /* ---------- shared pointer + scroll speed ---------- */

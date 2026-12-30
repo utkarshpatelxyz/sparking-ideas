@@ -148,6 +148,7 @@ select{margin-top:6px;font-weight:400}
 #side footer span{flex:1;font-size:14px;color:var(--muted)}
 .none{padding:28px 14px;text-align:center;color:var(--muted)}
 .foot-note{padding:10px 6px 0;font-size:13.5px;color:var(--muted)}
+.foot-note.top{padding:0 6px 12px}
 
 .busy{position:absolute;inset:0;z-index:9;display:grid;place-items:center;text-align:center;background:#ffffffd9}
 .busy i{display:block;width:42px;height:42px;margin:0 auto 14px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--ink);animation:spin 1s linear infinite}

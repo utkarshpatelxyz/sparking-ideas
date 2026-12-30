@@ -49,7 +49,7 @@ function go(s){
 function wipe(){
  job++;clearInterval(timer);cancelAnimationFrame(anim)
  for(const k of ['old','neu']){docs[k]?.pdf?.destroy?.();docs[k]?.pic?.close?.();docs[k]=files[k]=null}
- free(pic.a,pic.b);pic.over?.close?.();pic={};R=null;cur=null;unsaved=false;sheet=0
+ for(const k of ['a','b','over'])pic[k]?.close?.();pic={};R=null;cur=null;unsaved=false;sheet=0
  for(const s of ['#list','#sheets','#err','#now','#tabs','#set'])$(s).innerHTML='';$('#set').hidden=true
  cv.width=cv.height=1;$('#file').value='';drops();go('up')
 }
@@ -120,6 +120,7 @@ async function run(pairs,sens='normal'){
    S.push(await one(P[i],say,sens,ocr));if(me!==job)return
    el.classList.replace('on','ok');el.querySelector('em').textContent=S[i].ch.length?S[i].ch.length+(S[i].ch.length===1?' change':' changes'):'No change'}
   let n=0;for(const s of S)for(const c of s.ch)c.no=++n
+  let u=0;for(const s of S)for(const c of s.minor||(s.minor=[]))c.no=++u
   let m=0;for(const s of S)for(const c of s.notes){c.no=++m;c.near=s.ch.filter(h=>c.ids.includes(h.id)).map(h=>h.no)}
   R={S,sens,noText,names:[files.old.name,files.neu.name].map(t=>t.replace(/\.\w+$/,''))};cur=null;filter='all';mode='over';unsaved=false
   go('comp');await open(Math.max(0,S.findIndex(s=>s.ch.length)));side();$('#cv').focus({preventScroll:true})
@@ -128,15 +129,15 @@ async function run(pairs,sens='normal'){
 
 /* ---------- 3. the result: list ---------- */
 const S=()=>R.S[sheet]
-const visible=()=>filter==='notes'?R.S.flatMap((s,i)=>s.notes.map(c=>({c,i}))):R.S.flatMap((s,i)=>s.ch.filter(c=>filter==='all'||c.kind===filter||filter==='eye'&&c.doubt||filter==='open'&&c.st!=='ok').map(c=>({c,i})))
+const visible=()=>filter==='minor'?R.S.flatMap((s,i)=>s.minor.map(c=>({c,i}))):filter==='notes'?R.S.flatMap((s,i)=>s.notes.map(c=>({c,i}))):R.S.flatMap((s,i)=>s.ch.filter(c=>filter==='all'||c.kind===filter||filter==='eye'&&c.doubt||filter==='open'&&c.st!=='ok').map(c=>({c,i})))
 const words=c=>c.t?esc(c.t):(c.was?'<span class="was">'+esc(c.was)+'</span> ':'')+(c.was&&c.now?'→ ':'')+(c.now?'<span class="new">'+esc(c.now)+'</span>':'')||'Text changed, could not be read'
 const plural=(n,t)=>n+' '+t+(n===1?'':'s')
 const onSheet=s=>s.b?'sheet '+s.b:'old sheet '+s.a
 async function open(i){ // show sheet i
- sheet=i;free(pic.a,pic.b);pic.over?.close?.();const s=S(),me=pic={s};pic.over=await createImageBitmap(s.over);if(me!==pic)return
+ sheet=i;for(const k of ['a','b','over'])pic[k]?.close?.();const s=S(),me=pic={s};pic.over=await createImageBitmap(s.over);if(me!==pic)return
  fit();bars();draw()
- // both sheets by themselves, for the other views
- pic.wait=(async()=>{const a=await paint('old',s.a,s.W,s.H,s.ka||s.kb,s.T,true),b=await paint('neu',s.b,s.W,s.H,s.kb);if(me===pic){pic.a=a;pic.b=b;draw()}else free(a,b)})().catch(e=>console.warn(e))
+ // both sheets by themselves, for the other views: the same pictures that were compared, so they always match the list
+ pic.wait=Promise.all([s.pa,s.pb].map(b=>b?createImageBitmap(b):null)).then(([a,b])=>{if(me===pic){pic.a=a;pic.b=b;pic.ready=true;draw()}else{a?.close();b?.close()}}).catch(e=>console.warn(e))
 }
 function bars(){
  $('#tabs').hidden=R.S.length<2
@@ -144,21 +145,21 @@ function bars(){
  $('#modes').innerHTML=[['over','Overlay'],['side','Side by side'],['swipe','Swipe'],['flip','Flip']].map(([k,t])=>'<button type="button" data-m="'+k+'" aria-pressed="'+(mode===k)+'">'+t+'</button>').join('')
  $('#key').hidden=mode!=='over';$('#key').innerHTML='<span><i style="background:#e02e1f"></i>Removed</span><span><i style="background:#0c59e8"></i>New</span><span><i style="background:#87919c"></i>No change</span>'+(R.S.some(s=>s.notes.length)?'<span><i style="background:#f5a830"></i>Comment</span>':'')
  const v=visible(),at=v.findIndex(q=>q.c===cur),off=v.length?'':' disabled'
- $('#stepper').innerHTML='<button class="btn btn-light" type="button" data-s="-1" aria-label="Previous change"'+off+'>'+icon('prev')+'</button><span id="pos" aria-live="polite">'+(at<0?plural(v.length,filter==='notes'?'comment':'change'):(at+1)+' of '+v.length)+'</span><button class="btn btn-dark" type="button" data-s="1"'+off+'>Next'+icon('next')+'</button><button class="btn btn-light" type="button" data-all'+(cur?'':' disabled')+'>Show all</button>'
+ $('#stepper').innerHTML='<button class="btn btn-light" type="button" data-s="-1" aria-label="Previous change"'+off+'>'+icon('prev')+'</button><span id="pos" aria-live="polite">'+(at<0?plural(v.length,filter==='notes'?'comment':filter==='minor'?'place':'change'):(at+1)+' of '+v.length)+'</span><button class="btn btn-dark" type="button" data-s="1"'+off+'>Next'+icon('next')+'</button><button class="btn btn-light" type="button" data-all'+(cur?'':' disabled')+'>Show all</button>'
  const n=$('#now');n.hidden=!cur
- if(cur)n.innerHTML=cur.sub?'<small>Comment '+cur.no+'</small><div>'+esc(cur.t||'Mark without text')+'</div>':'<small>Change '+cur.no+', '+cur.type.toLowerCase()+'</small><div>'+words(cur)+'</div>'+(cur.doubt?EYE:'')
+ if(cur)n.innerHTML=cur.sub?'<small>Comment '+cur.no+'</small><div>'+esc(cur.t||'Mark without text')+'</div>':'<small>'+(cur.minor?'Not counted as a change':'Change '+cur.no+', '+cur.type.toLowerCase())+'</small><div>'+words(cur)+'</div>'+(cur.doubt?EYE:'')
 }
 function side(){
- const v=visible(),all=R.S.flatMap(s=>s.ch),notes=R.S.flatMap(s=>s.notes),quiet=notes.filter(n=>!n.near.length).length,c=k=>all.filter(q=>q.kind===k).length
+ const v=visible(),all=R.S.flatMap(s=>s.ch),notes=R.S.flatMap(s=>s.notes),quiet=notes.filter(n=>!n.near.length).length,same=R.S.reduce((a,s)=>a+s.minor.length,0),c=k=>all.filter(q=>q.kind===k).length
  $('#sh').textContent=all.length?plural(all.length,'change')+' found':'No changes found'
  $('#sp').textContent=notes.length?plural(notes.length,'comment')+' on the previous revision'+(quiet?', '+quiet+' with nothing changed there':', all with a change there'):all.length?'Choose one to see it on the drawing.':'No difference was found between the two revisions.'
- $('#fl').innerHTML=[['all','All',all.length],['text','Text',c('text')],['line','Lines',c('line')],['rev','Revision data',c('rev')],['sheet','Sheets',c('sheet')],['eye','Check by eye',all.filter(q=>q.doubt).length],['notes','Comments',notes.length],['open','Not OK yet',all.filter(q=>q.st!=='ok').length]].filter(f=>f[2]||f[0]==='all').map(([k,t,n])=>'<button type="button" data-f="'+k+'" aria-pressed="'+(filter===k)+'">'+t+' '+n+'</button>').join('')
+ $('#fl').innerHTML=[['all','All',all.length],['text','Text',c('text')],['line','Lines',c('line')],['rev','Revision data',c('rev')],['sheet','Sheets',c('sheet')],['eye','Check by eye',all.filter(q=>q.doubt).length],['notes','Comments',notes.length],['open','Not OK yet',all.filter(q=>q.st!=='ok').length],['minor','Same content',same]].filter(f=>f[2]||f[0]==='all').map(([k,t,n])=>'<button type="button" data-f="'+k+'" aria-pressed="'+(filter===k)+'">'+t+' '+n+'</button>').join('')
  const warn=(R.noText?'<div class="msg">The text reader could not be loaded, so changed text is marked but not read. Check your connection and compare again.</div>':'')+(R.S.some(s=>s.same<.6&&!s.lone)?'<div class="msg">These sheets are very different. Check that the right sheets are compared, with the settings button above the drawing.</div>':'')
- $('#list').innerHTML=warn+(v.map(({c,i})=>{
+ $('#list').innerHTML=warn+(filter==='minor'?'<p class="foot-note top">The content is the same here. It was only moved slightly, resized or drawn again, so it is not counted and not in the report.</p>':'')+(v.map(({c,i})=>{
   const on=c===cur,s=R.S[i],pg=R.S.length>1?', '+onSheet(s):''
   const st=c.st==='ok'?'<span class="tag ok">OK</span>':c.st==='q'?'<span class="tag q">Query</span>':c.sub?c.near.length?'<span class="tag ok">Changed here</span>':'<span class="tag q">No change here</span>':''
-  return '<div class="ch'+(on?' on':'')+'"><button type="button" aria-expanded="'+on+'" data-c="'+i+':'+(c.sub?'n':'c')+':'+c.no+'"><span class="no">'+c.no+'</span><span class="tx"><b>'+(c.sub?esc(c.t||'Mark without text'):words(c))+'</b><small>'+(c.sub?(c.who?esc(c.who)+', ':'')+(c.near.length?'see change '+c.near.join(', '):'nothing changed at this place'):c.type+', '+KIND[c.kind].toLowerCase())+pg+'</small>'+(c.doubt?EYE:'')+'</span>'+st+'</button>'
-   +(on?'<div class="pair"><figure><img alt="This place on the previous revision" src="'+c.a+'"><figcaption>Previous</figcaption></figure><figure><img alt="This place on the latest revision" src="'+c.b+'"><figcaption>Latest</figcaption></figure></div><div class="act"><button type="button" data-st="ok" aria-pressed="'+(c.st==='ok')+'">OK</button><button type="button" class="q" data-st="q" aria-pressed="'+(c.st==='q')+'">Query</button><input type="text" maxlength="300" placeholder="Add a note" aria-label="Note" value="'+esc(c.note)+'"></div>':'')+'</div>'}).join('')||'<div class="none">'+(all.length?'Nothing in this group.':'No difference was found.')+'</div>')
+  return '<div class="ch'+(on?' on':'')+'"><button type="button" aria-expanded="'+on+'" data-c="'+i+':'+(c.minor?'m':c.sub?'n':'c')+':'+c.no+'"><span class="no">'+c.no+'</span><span class="tx"><b>'+(c.sub?esc(c.t||'Mark without text'):words(c))+'</b><small>'+(c.sub?(c.who?esc(c.who)+', ':'')+(c.near.length?'see change '+c.near.join(', '):'nothing changed at this place'):c.minor?'Not counted':c.type+', '+KIND[c.kind].toLowerCase())+pg+'</small>'+(c.doubt?EYE:'')+'</span>'+st+'</button>'
+   +(on?'<div class="pair"><figure><img alt="This place on the previous revision" src="'+c.a+'"><figcaption>Previous</figcaption></figure><figure><img alt="This place on the latest revision" src="'+c.b+'"><figcaption>Latest</figcaption></figure></div>'+(c.minor?'':'<div class="act"><button type="button" data-st="ok" aria-pressed="'+(c.st==='ok')+'">OK</button><button type="button" class="q" data-st="q" aria-pressed="'+(c.st==='q')+'">Query</button><input type="text" maxlength="300" placeholder="Add a note" aria-label="Note" value="'+esc(c.note)+'"></div>'):'')+'</div>'}).join('')||'<div class="none">'+(all.length?'Nothing in this group.':'No difference was found.')+'</div>')
   +'<p class="foot-note">A help for checking, not a replacement for it. Check important values by eye.</p>'
  $('#ck').textContent=all.length?all.filter(q=>q.st).length+' of '+all.length+' checked':'';$('.ch.on')?.scrollIntoView({block:'nearest'})
 }
@@ -166,7 +167,7 @@ const refresh=()=>{side();bars();draw()}
 async function pick(c,i){cur=c;if(i!==sheet)await open(i);focus(c);refresh()}
 function move(d){const v=visible();if(!v.length)return;let at=v.findIndex(q=>q.c===cur);at=at<0?(d>0?0:v.length-1):(at+d+v.length)%v.length;pick(v[at].c,v[at].i)}
 $('#list').onclick=e=>{const b=e.target.closest('button');if(!b)return
- if(b.dataset.c){const [i,k,n]=b.dataset.c.split(':'),c=R.S[i][k==='n'?'notes':'ch'].find(c=>c.no===+n);c===cur?focus(c):pick(c,+i);$('.ch.on>button')?.focus({preventScroll:true})}
+ if(b.dataset.c){const [i,k,n]=b.dataset.c.split(':'),c=R.S[i][k==='n'?'notes':k==='m'?'minor':'ch'].find(c=>c.no===+n);c===cur?focus(c):pick(c,+i);$('.ch.on>button')?.focus({preventScroll:true})}
  if(b.dataset.st){cur.st=cur.st===b.dataset.st?'':b.dataset.st;unsaved=true;refresh();$('.act [data-st="'+b.dataset.st+'"]')?.focus({preventScroll:true})}}
 $('#list').addEventListener('input',e=>{if(e.target.matches('input')&&cur){cur.note=e.target.value;unsaved=true}})
 $('#fl').onclick=e=>{const f=e.target.closest('button')?.dataset.f;if(!f)return;filter=f;cur=null;fit();refresh()}
@@ -175,7 +176,7 @@ const showAll=()=>{cur=null;fit();refresh()}
 $('#stepper').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.s){move(+b.dataset.s);$('#stepper [data-s="'+b.dataset.s+'"]')?.focus()}else showAll()}
 $('#modes').onclick=async e=>{const m=e.target.closest('button')?.dataset.m;if(!m)return
  const was=mode;clearInterval(timer);if(m==='flip'&&was==='flip'){flip=!flip;draw();return}
- mode=m;flip=false;if(mode!=='over'&&!pic.a){busy('Drawing both revisions');await pic.wait;busy('')}
+ mode=m;flip=false;if(mode!=='over'&&!pic.ready){busy('Drawing both revisions');await pic.wait;busy('')}
  if(mode==='flip'&&!calm)timer=setInterval(()=>{if(!document.hidden){flip=!flip;draw()}},900)
  if((mode==='side')!==(was==='side'))cur?focus(cur,true):fit()
  bars();draw();$('#modes [data-m="'+m+'"]')?.focus()}
@@ -188,7 +189,7 @@ addEventListener('keydown',e=>{if(step!=='comp'||e.ctrlKey||e.metaKey||e.altKey)
 /* sensitivity, and which sheets belong together */
 function gear(){
  const o=$('#set');o.hidden=!o.hidden;$('#gear').setAttribute('aria-expanded',!o.hidden);if(o.hidden){$('#gear').focus();return}
- const s=S();o.innerHTML='<label>Sensitivity<select id="ss">'+[['fine','Fine, shows the smallest differences'],['normal','Normal'],['rough','Rough, for poor scans']].map(([k,t])=>'<option value="'+k+'"'+(R.sens===k?' selected':'')+'>'+t+'</option>').join('')+'</select></label>'
+ const s=S();o.innerHTML='<label>Sensitivity<select id="ss">'+[['normal','Normal, only when the content changed'],['fine','Fine, also moved, resized or redrawn'],['rough','Rough, for poor scans']].map(([k,t])=>'<option value="'+k+'"'+(R.sens===k?' selected':'')+'>'+t+'</option>').join('')+'</select></label>'
   +(s.b?'<label>Compare sheet '+s.b+' with<select id="sp2"><option value="0">No old sheet</option>'+Array.from({length:docs.old.n},(_,i)=>'<option value="'+(i+1)+'"'+(s.a===i+1?' selected':'')+'>Old sheet '+(i+1)+'</option>').join('')+'</select></label>':'')
   +(s.lone?'':'<p>Lines that match on this sheet: '+(s.same*100).toFixed(1)+' %</p>')+'<p>Keys: left and right arrows go through the changes, plus and minus zoom, Shift with an arrow moves the drawing.</p><button class="btn btn-dark small" id="again" type="button">Compare again</button>'
  $('#ss').focus()

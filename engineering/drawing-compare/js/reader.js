@@ -189,7 +189,7 @@ async function readSheet(page,onStep){
 }
 async function readPicture(bmp,onStep){const L=Math.max(bmp.width,bmp.height),q=Math.max(1,Math.min(2.5,5600/L)),c=new OffscreenCanvas(bmp.width*q,bmp.height*q);c.getContext('2d',{willReadFrequently:true}).drawImage(bmp,0,0,c.width,c.height);const f=2384/L;return {w:bmp.width*f,h:bmp.height*f,u:f,scan:true,lines:await readRaster(c,q/f,onStep),circles:[],ink:{}}}
 // for comparing drawings: find the lines of text first, read only the ones that are needed
-async function linesOf(page){const sh=await shapes(page),u=unit(sh),q=l=>{l.x0/=u;l.x1/=u;l.y0/=u;l.y1/=u;return l},real=await realText(page);return {lines:textLines(sh).map(l=>({...l,b:q({x0:l.x0,x1:l.x1,y0:l.y0,y1:l.y1})})).concat(real.map(l=>({...l,real:true,b:{x0:l.x0,x1:l.x1,y0:l.y0,y1:l.y1}}))),images:sh.images,n:sh.fills.length+sh.lines.length}}
+async function linesOf(page){const sh=await shapes(page),u=unit(sh),q=l=>{l.x0/=u;l.x1/=u;l.y0/=u;l.y1/=u;return l},real=await realText(page);return {lines:textLines(sh).map(l=>({...l,b:q({x0:l.x0,x1:l.x1,y0:l.y0,y1:l.y1})})).concat(real.map(l=>({...l,real:true,b:{x0:l.x0,x1:l.x1,y0:l.y0,y1:l.y1}}))),images:sh.images,n:sh.fills.length+sh.lines.length,u}}
 function linesOfPicture(cv,k){const L=textLines({fills:lift(cv,k)});for(const l of L){l.cv=cv;l.k=k;l.b={x0:l.x0*k,x1:l.x1*k,y0:l.y0*k,y1:l.y1*k}}return L}
 async function read(lines){const L=lines.filter(l=>!l.real&&l.t===undefined);L.forEach(l=>l.t='');await Promise.all(compose(L).map(readRows))}
 return {test,linesOf,linesOfPicture,read,init,ocrInit,shapes,textLines,compose,paint,readSheet,readPicture,open:async(d,o)=>lib.getDocument({data:d,verbosity:0,isEvalSupported:false,...o}).promise,get pdf(){return lib}}
